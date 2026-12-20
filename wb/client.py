@@ -1,19 +1,21 @@
 """Client for Wildberries' public (unofficial) endpoints.
 
-Everything here is reachable server-side with plain HTTP; the only catch is
-aggressive rate-limiting, so requests share a session, back off on HTTP 429,
-and results are lightly cached.
+Everything here is reachable server-side with plain HTTP; the only catches are
+aggressive rate-limiting, so requests share a session and back off on HTTP 429,
+and the anti-bot check in front of search, which `antibot` passes once.
 """
 import logging
 import time
 
 import requests
 
+from . import antibot
+
 logger = logging.getLogger(__name__)
 
-SEARCH_URL = "https://search.wb.ru/exactmatch/ru/common/v9/search"
+SEARCH_URL = "https://www.wildberries.ru/__internal/u-search/exactmatch/ru/common/v18/search"
 FEEDBACK_HOST_RESOLVER = "https://feedback-bt.wildberries.ru/feedback/api/v2/host"
-DEST = "-1257786"
+DEST = "1259570991"
 
 _HEADERS = {
     "User-Agent": (
@@ -43,13 +45,14 @@ class WildberriesClient:
         self._basket_host_by_vol: dict[int, str] = {}  # vol -> basket host (ranges are stable per vol)
 
     # ---- low-level HTTP with polite throttling + 429 backoff ----
-    def _get(self, url: str, params: dict | None = None, timeout: int = 20) -> requests.Response:
+    def _get(self, url: str, params: dict | None = None, timeout: int = 20,
+             headers: dict | None = None) -> requests.Response:
         for attempt in range(self._max_retries):
             elapsed = time.monotonic() - self._last_request
             if elapsed < self._min_interval:
                 time.sleep(self._min_interval - elapsed)
 
-            resp = self._session.get(url, params=params, timeout=timeout)
+            resp = self._session.get(url, params=params, timeout=timeout, headers=headers)
             self._last_request = time.monotonic()
 
             if resp.status_code == 429:
@@ -64,10 +67,22 @@ class WildberriesClient:
     def search(self, query: str, page: int = 1, limit: int = 15) -> list[dict]:
         params = {
             "ab_testing": "false", "appType": "1", "curr": "rub", "dest": DEST,
+            "hide_vflags": "4294967296", "inheritFilters": "false", "lang": "ru", "locale": "ru",
             "page": page, "query": query, "resultset": "catalog",
             "sort": "popular", "spp": "30", "suppressSpellcheck": "false",
         }
-        resp = self._get(SEARCH_URL, params=params)
+        # 403/498 means the edge rejected the token: pass the check once more, then give up.
+        for attempt in range(2):
+            try:
+                state = antibot.ensure(force=attempt > 0)
+            except antibot.AntibotError as error:
+                raise WildberriesError(str(error)) from error
+            resp = self._get(SEARCH_URL, params=params, headers={
+                "Cookie": f"{antibot.TOKEN_COOKIES[0]}={state['token']}",
+                "deviceid": state["deviceid"],
+            })
+            if resp.status_code not in (403, 498):
+                break
         if resp.status_code != 200:
             raise WildberriesError(f"Search failed: HTTP {resp.status_code}")
         data = resp.json()

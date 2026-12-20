@@ -11,6 +11,7 @@ import logging
 from mcp.server.fastmcp import FastMCP
 
 from wb import WildberriesClient, WildberriesError
+from wb import account, browser
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 
@@ -105,6 +106,61 @@ def compare_products(articles: list[int]) -> list[dict]:
         except WildberriesError as e:
             result.append({"article": article, "error": str(e)})
     return result
+
+
+@mcp.tool()
+def login() -> dict:
+    """Open a Wildberries sign-in window on the user's computer (phone with SMS code, password or QR) and keep
+    the session for the account tools. Returns at once: ask the user to sign in there, then check get_account_status.
+    Needed once before add_to_cart, add_to_favorites and the other account tools. Orders are never placed.
+    """
+    return browser.start_login()
+
+
+@mcp.tool()
+def get_account_status() -> dict:
+    """Whether Wildberries is signed in on this computer, and how many items are in the user's cart."""
+    return account.status()
+
+
+@mcp.tool()
+def add_to_cart(article: int, size: str | None = None) -> dict:
+    """Add a product to the user's Wildberries cart. `size` is the option label of the product page, e.g. "L 52"
+    or "0,5 л"; leave it out only for a product with a single option. Returns the option added and the cart size.
+    """
+    return account.add_to_cart(article, size)
+
+
+@mcp.tool()
+def get_cart() -> dict:
+    """What is in the user's Wildberries cart: article, name, option, prices and quantity of each item."""
+    return account.get_cart()
+
+
+@mcp.tool()
+def remove_from_cart(article: int, size: str | None = None) -> dict:
+    """Remove a product from the user's Wildberries cart: all its options, or only the one given as `size`."""
+    return account.remove_from_cart(article, size)
+
+
+@mcp.tool()
+def add_to_favorites(article: int, size: str | None = None) -> dict:
+    """Save a product to the user's Wildberries favorites. For a product with several options pass the needed one
+    as `size` (e.g. "L 52"): favorites are kept per option.
+    """
+    return account.add_to_favorites(article, size)
+
+
+@mcp.tool()
+def remove_from_favorites(article: int, size: str | None = None) -> dict:
+    """Remove a product from the user's Wildberries favorites: every saved option of it, or only the one given as `size`."""
+    return account.remove_from_favorites(article, size)
+
+
+@mcp.tool()
+def get_favorites() -> dict:
+    """Products in the user's Wildberries favorites: article, brand, name and price of each."""
+    return account.get_favorites()
 
 
 if __name__ == "__main__":
